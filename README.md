@@ -57,6 +57,8 @@ curl -I http://192.168.56.20
 
 O retorno `HTTP/1.1 200 OK` (Server: Apache) prova o acesso ao alvo antes do ataque.
 
+![curl -I do Kali para o alvo retornando HTTP 200](evidencias/01-conectividade-curl.png)
+
 ## 3. Etapa 1: Demonstração do Ataque
 
 ### 3.1 Estado base do servidor (no alvo)
@@ -69,11 +71,17 @@ ss -tan state syn-recv | wc -l
 sysctl net.ipv4.tcp_syncookies
 ```
 
-O resultado mostrou carga baixíssima (`load average: 0.01`), apenas 1 conexão no estado `SYN_RECV` e a proteção `net.ipv4.tcp_syncookies = 1` ativa. O tempo de resposta HTTP, medido do Kali, foi de 0,04s.
+O resultado mostrou carga baixíssima (`load average: 0.01`), apenas 1 conexão no estado `SYN_RECV` e a proteção `net.ipv4.tcp_syncookies = 1` ativa.
+
+![Estado base do servidor com carga baixa e 1 conexão em SYN_RECV](evidencias/02-baseline-estado.png)
+
+O tempo de resposta HTTP, medido do Kali, foi de 0,04s.
 
 ```bash
 time curl -s -o /dev/null http://192.168.56.20
 ```
+
+![Tempo de resposta HTTP de 0,04s antes do ataque](evidencias/03-baseline-tempo-resposta.png)
 
 ### 3.2 Exposição da vulnerabilidade (no alvo)
 
@@ -91,6 +99,8 @@ sudo hping3 -S --flood -p 80 192.168.56.20
 
 Os parâmetros significam o seguinte. O `-S` envia pacotes com a flag SYN. O `--flood` dispara o mais rápido possível, sem aguardar respostas. O `-p 80` direciona o ataque para a porta do Apache. A ferramenta entrou em `flood mode`.
 
+![hping3 disparando o SYN Flood em flood mode](evidencias/04-ataque-hping3.png)
+
 ### 3.4 Comprovação da degradação (durante o ataque)
 
 Com o ataque ativo, o monitoramento no alvo mostrou a exaustão de recursos.
@@ -100,7 +110,13 @@ ss -tan state syn-recv | wc -l
 uptime
 ```
 
-As conexões em `SYN_RECV` saltaram de 1 para 516 e a carga do sistema subiu para 1.57 em uma VM de 1 vCPU, ou seja, o processador ficou saturado. O serviço degradou, com o tempo de resposta HTTP subindo cerca de seis vezes em relação ao estado base.
+As conexões em `SYN_RECV` saltaram de 1 para 516 e a carga do sistema subiu para 1.57 em uma VM de 1 vCPU, ou seja, o processador ficou saturado.
+
+![516 conexões em SYN_RECV e load average de 1.57 durante o ataque](evidencias/05-impacto-synrecv-load.png)
+
+O serviço degradou, com o tempo de resposta HTTP subindo cerca de seis vezes em relação ao estado base.
+
+![Tempo de resposta HTTP de 0,24s durante o ataque](evidencias/06-impacto-curl.png)
 
 Conclusão da Etapa 1. Sem a proteção adequada, o SYN Flood esgotou a fila de conexões e saturou o servidor em segundos.
 
@@ -120,6 +136,10 @@ Validação. Na hora, o número de conexões em `SYN_RECV` voltou para 1, mesmo 
 ss -tan state syn-recv | wc -l
 time curl -s -o /dev/null http://192.168.56.20
 ```
+
+![SYN cookies reativados e SYN_RECV de volta a 1 com o ataque em andamento](evidencias/07-syncookies-recuperacao.png)
+
+![Serviço respondendo às requisições legítimas com o SYN cookies ativo](evidencias/08-curl-mitigado.png)
 
 ### 4.2 Defesa B: Firewall com iptables (rate limiting e DROP)
 
@@ -149,6 +169,8 @@ iptables -L -n -v
 
 A regra de ACCEPT contabilizou 486 pacotes dentro do limite, enquanto a regra de DROP descartou 46.322 pacotes do ataque.
 
+![Contadores do iptables com 486 pacotes aceitos e 46.322 descartados](evidencias/09-iptables-regras.png)
+
 Os registros do firewall confirmam o descarte e identificam a origem, o destino e a flag SYN dos pacotes bloqueados.
 
 ```bash
@@ -156,6 +178,8 @@ dmesg | grep DOS_DROP | tail
 ```
 
 As linhas `DOS_DROP: ... SRC=192.168.56.10 DST=192.168.56.20 ... PROTO=TCP ... DPT=80 ... SYN` mostram, no servidor, cada pacote do ataque descartado e registrado.
+
+![Logs DOS_DROP do firewall no dmesg](evidencias/10-logs-dos-drop.png)
 
 ## 5. Conclusão
 
